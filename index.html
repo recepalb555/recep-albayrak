@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ateş Böceği</title>
+<style>
+  body{margin:0;background:#14213d;color:#f1f5e9;font:16px Georgia,serif;text-align:center}
+  h1{margin:12px 0 4px;font-size:28px}
+  p{margin:6px}
+  canvas{width:min(96vw,640px,105vh);aspect-ratio:8/5;border-radius:8px;touch-action:none}
+</style>
+</head>
+<body>
+<h1>Ateş Böceği</h1>
+<p>Tüm ışıkları topla, gölgelerden kaç. Ok tuşları / WASD ya da parmağınla sürükle.</p>
+<canvas id="c" width="640" height="400"></canvas>
+<script>
+const x = document.getElementById('c').getContext('2d');
+const c = x.canvas;
+
+// Her bölüm: ad, arka plan, ışık sayısı, gölge sayısı, gölge hızı, karanlık, rüzgâr
+const levels = [
+  ['Orman','#1f4d3a',5,2,70,false,0],
+  ['Dere','#1d5560',6,3,80,false,0],
+  ['Bataklık','#46502a',7,3,90,false,15],
+  ['Mağara','#3b3248',7,4,90,true,0],
+  ['Kristal Mağara','#2c3566',8,4,105,true,0],
+  ['Dağ Yolu','#5a4637',9,5,110,false,30],
+  ['Karlı Zirve','#587089',9,5,120,false,55],
+  ['Gökyüzü','#2d5d8c',10,6,125,false,45],
+  ['Fırtına','#30384a',11,6,135,true,60],
+  ['Ay Işığı','#3a2d63',12,7,145,true,35]
+].map(([name,bg,lights,foes,speed,dark,wind], i) =>
+  ({name:(i+1)+'. '+name, bg, lights, foes, speed, dark, wind}));
+
+let score = 0, best = 0, audio;
+try { best = Number(localStorage.getItem('atesBocegiRekor')) || 0; } catch(e) {}
+
+function beep(freq, sure){
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(.08, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audio.currentTime+sure);
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime+sure);
+  } catch(e) {}
+}
+
+function save(){
+  if(score>best){ best = score; try { localStorage.setItem('atesBocegiRekor', best); } catch(e) {} }
+}
+
+let level = 0, lives = 3, state = 'start', player, lights, foes, safe = 0, time = 0, target = null;
+const keys = {};
+const rand = (a,b) => a + Math.random()*(b-a);
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+const bg = document.createElement('canvas');
+bg.width = 640; bg.height = 400;
+
+function scenery(){
+  const b = bg.getContext('2d'), L = levels[level], n = level;
+  const shape = (color, ...p) => {
+    b.fillStyle = color; b.beginPath(); b.moveTo(p[0],p[1]);
+    for(let i=2;i<p.length;i+=2) b.lineTo(p[i],p[i+1]);
+    b.fill();
+  };
+  const oval = (color,px,py,rx,ry) => { b.fillStyle = color; b.beginPath(); b.ellipse(px,py,rx,ry,0,0,7); b.fill(); };
+  const many = (count, f) => { for(let i=0;i<count;i++) f(i); };
+  const sky = b.createLinearGradient(0,0,0,400);
+  sky.addColorStop(0,'#0b1026'); sky.addColorStop(1,L.bg);
+  b.fillStyle = sky; b.fillRect(0,0,640,400);
+  const stars = () => many(90, () => oval('rgba(255,255,255,.7)', rand(0,640), rand(0,250), 1, 1));
+  const moon = () => { oval('rgba(255,244,200,.15)',540,80,48,48); oval('#fff4c8',540,80,28,28); };
+  const hills = (color,y,h) => many(6, i => oval(color, i*130+rand(-30,30), y, 110, rand(h/2,h)));
+  const pine = (px,py,h,color) => {
+    b.fillStyle = '#2b1d14'; b.fillRect(px-3,py-8,6,12);
+    many(3, i => shape(color, px-h/3+i*3,py-i*h/4, px,py-h/2-i*h/4, px+h/3-i*3,py-i*h/4));
+  };
+  if(n<3){ // orman, dere, bataklık
+    stars(); moon(); hills('#173d33',330,110);
+    many(16, i => pine(i*43+rand(-10,10), rand(310,350), rand(70,130), '#10291f'));
+    b.fillStyle = '#1b3a28'; b.fillRect(0,345,640,55);
+    if(n===1){
+      shape('#3d8fb0', 0,365, 200,350, 420,375, 640,355, 640,390, 420,400, 200,380, 0,398);
+      many(25, () => { b.fillStyle = '#a8e0ee'; b.fillRect(rand(0,620), rand(368,385), rand(8,22), 2); });
+    }
+    if(n===2) many(14, () => {
+      const px = rand(0,640), py = rand(355,395);
+      oval('#59702f',px,py,rand(14,35),6);
+      b.fillStyle = '#8a9a4a'; b.fillRect(px,py-28,2,28); oval('#6b4226',px+1,py-28,3,9);
+    });
+    many(60, () => oval('#2f6b42', rand(0,640), rand(390,400), 9, rand(5,14)));
+  } else if(n<5){ // mağaralar
+    many(45, () => oval('rgba(0,0,0,.18)', rand(0,640), rand(0,400), rand(15,50), rand(10,30)));
+    many(17, i => {
+      shape('#17121f', i*40-10,0, i*40+rand(5,25),rand(40,100), i*40+35,0);
+      shape('#17121f', i*40-10,400, i*40+rand(5,25),rand(320,375), i*40+35,400);
+    });
+    if(n===4) many(14, () => {
+      const px = rand(20,620), py = rand(330,395), h = rand(20,55);
+      shape(Math.random()<.5 ? '#5fe0e8' : '#c58bff', px-9,py, px-5,py-h*.7, px,py-h, px+7,py-h*.6, px+9,py);
+    });
+  } else if(n<7){ // dağlar
+    stars(); moon();
+    many(5, i => {
+      const px = i*160+rand(-40,40), y = rand(110,200);
+      shape(n===5?'#3d3040':'#465a75', px-150,400, px,y, px+150,400);
+      shape('#eef4ff', px-32,y+43, px,y, px+32,y+43, px+10,y+35, px-6,y+48);
+    });
+    hills(n===5?'#5a4637':'#dbe6f5',410,70);
+    if(n===6) many(120, () => oval('#fff', rand(0,640), rand(0,400), 1.6, 1.6));
+  } else { // gökyüzü, fırtına, ay ışığı
+    stars(); if(n!==8) moon();
+    many(14, () => {
+      const px = rand(0,640), py = rand(60,400), color = n===8 ? 'rgba(20,22,35,.6)' : 'rgba(220,230,255,.16)';
+      oval(color,px,py,60,18); oval(color,px-20,py-12,28,20); oval(color,px+18,py-14,34,24);
+    });
+    if(n===8){
+      b.strokeStyle = '#fff6a0'; b.lineWidth = 3;
+      [130,460].forEach(px => { b.beginPath(); b.moveTo(px,0); b.lineTo(px-20,60); b.lineTo(px+8,70); b.lineTo(px-15,150); b.stroke(); });
+    }
+    if(n===9){ oval('#1a1433',320,440,420,90); many(9, i => pine(i*80+20, 385, rand(35,60), '#100c24')); }
+  }
+}
+
+function load(){
+  scenery();
+  const L = levels[level];
+  player = {x:40, y:200};
+  lights = Array.from({length:L.lights}, () => ({x:rand(100,610), y:rand(50,370)}));
+  foes = Array.from({length:L.foes}, () => {
+    const a = rand(0, Math.PI*2);
+    return {x:rand(250,610), y:rand(50,370), vx:Math.cos(a)*L.speed, vy:Math.sin(a)*L.speed};
+  });
+  safe = 1.5;
+  target = null;
+}
+
+function next(){
+  if(state==='play') return;
+  if(state==='paused'){ state = 'play'; return; }
+  if(state==='start' || state==='lost' || state==='won'){ level = 0; lives = 3; score = 0; }
+  else level++;
+  load();
+  state = 'play';
+}
+
+function update(dt){
+  const L = levels[level];
+  time += dt; safe -= dt;
+  let dx = (keys.arrowright||keys.d?1:0) - (keys.arrowleft||keys.a?1:0);
+  let dy = (keys.arrowdown||keys.s?1:0) - (keys.arrowup||keys.w?1:0);
+  if(target && dist(target,player) > 5){ dx = target.x-player.x; dy = target.y-player.y; }
+  const len = Math.hypot(dx,dy) || 1;
+  player.x += dx/len*190*dt + Math.sin(time)*L.wind*dt;
+  player.y += dy/len*190*dt;
+  player.x = Math.max(10, Math.min(630, player.x));
+  player.y = Math.max(40, Math.min(390, player.y));
+
+  for(const f of foes){
+    f.x += f.vx*dt; f.y += f.vy*dt;
+    if(f.x<15 || f.x>625) f.vx = f.x<15 ? Math.abs(f.vx) : -Math.abs(f.vx);
+    if(f.y<45 || f.y>385) f.vy = f.y<45 ? Math.abs(f.vy) : -Math.abs(f.vy);
+    if(safe<=0 && dist(f,player)<23){
+      lives--; beep(140,.4); safe = 1.5; player = {x:40, y:200}; target = null;
+      if(lives===0) { state = 'lost'; save(); }
+    }
+  }
+  const before = lights.length;
+  lights = lights.filter(l => dist(l,player) > 18);
+  if(lights.length<before){ score += 10*(before-lights.length); beep(880,.15); }
+  if(state==='play' && lights.length===0){
+    score += 100;
+    if(lives<5 && level%3===2) lives++;
+    state = level===levels.length-1 ? 'won' : 'passed';
+    save(); beep(1320,.5);
+  }
+}
+
+function circle(px,py,r,color){
+  x.fillStyle = color; x.beginPath(); x.arc(px,py,r,0,Math.PI*2); x.fill();
+}
+
+function text(t,y,size){
+  x.fillStyle = '#fff'; x.textAlign = 'center';
+  x.font = size+'px Georgia'; x.fillText(t,320,y);
+}
+
+function draw(){
+  const L = levels[level];
+  x.drawImage(bg,0,0);
+  if(state!=='start'){
+    for(const f of foes){ // kanat çırpan yarasalar
+      const w = Math.sin(time*12+f.vx)*8;
+      x.fillStyle = '#12081c'; x.strokeStyle = '#b79ad6'; x.lineWidth = 1;
+      x.beginPath(); x.moveTo(f.x,f.y-6);
+      x.quadraticCurveTo(f.x-16,f.y-18-w, f.x-30,f.y-w); x.quadraticCurveTo(f.x-16,f.y-2, f.x,f.y+9);
+      x.quadraticCurveTo(f.x+16,f.y-2, f.x+30,f.y-w); x.quadraticCurveTo(f.x+16,f.y-18-w, f.x,f.y-6);
+      x.fill(); x.stroke();
+      circle(f.x,f.y,9,'#12081c');
+      circle(f.x-4,f.y-2,2.5,'#ff5d5d'); circle(f.x+4,f.y-2,2.5,'#ff5d5d');
+    }
+    if(L.dark){
+      const g = x.createRadialGradient(player.x,player.y,50,player.x,player.y,150);
+      g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,.96)');
+      x.fillStyle = g; x.fillRect(0,0,640,400);
+    }
+    // ışıklar karanlıkta da parlar
+    for(const l of lights){ circle(l.x,l.y,11,'rgba(255,230,120,.25)'); circle(l.x,l.y,5,'#ffe678'); }
+    if(safe<=0 || Math.floor(time*10)%2){
+      const flap = Math.sin(time*25)*3;
+      circle(player.x-6,player.y-8+flap,6,'rgba(255,255,255,.6)');
+      circle(player.x+6,player.y-8-flap,6,'rgba(255,255,255,.6)');
+      circle(player.x,player.y,22,'rgba(200,255,77,.18)');
+      circle(player.x,player.y+3,9,'#c8ff4d');
+      circle(player.x,player.y-5,6,'#3a2a1a');
+      circle(player.x-2,player.y-6,1.5,'#fff'); circle(player.x+2,player.y-6,1.5,'#fff');
+    }
+    x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(0,0,640,38);
+    text(L.name+'   Can: '+lives+'   Işık: '+lights.length+'   Puan: '+score, 26, 17);
+  }
+  if(state!=='play'){
+    x.fillStyle = 'rgba(0,0,0,.65)'; x.fillRect(0,0,640,400);
+    const msg = {start:'Işıkları topla', passed:'Bölüm tamam!', lost:'Işığın söndü', won:'Kazandın! Gece aydınlandı', paused:'Duraklatıldı'};
+    text(msg[state], 190, 36);
+    text('Devam etmek için tıkla ya da Enter’a bas', 235, 18);
+    text('10 bölüm   |   P: duraklat   |   Rekor: '+best, 275, 16);
+  }
+}
+
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  if(k==='enter') next();
+  if(k==='p' || k==='escape') state = state==='play' ? 'paused' : state==='paused' ? 'play' : state;
+  if(k.startsWith('arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+function point(e){
+  const r = c.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*640/r.width, y:(e.clientY-r.top)*400/r.height};
+}
+c.addEventListener('pointerdown', e => { if(state!=='play') next(); else target = point(e); });
+c.addEventListener('pointermove', e => { if(target) target = point(e); });
+addEventListener('pointerup', () => target = null);
+addEventListener('pointercancel', () => target = null);
+
+let last = 0;
+function loop(t){
+  const dt = Math.min((t-last)/1000, .05); last = t;
+  if(state==='play') update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+load();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
